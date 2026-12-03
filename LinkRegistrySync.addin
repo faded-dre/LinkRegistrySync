@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+	<AddIn Type="Application">
+		<Name>LinkRegistrySync</Name>
+		<Assembly>LinkRegistrySync\LinkRegistrySync.dll</Assembly>
+		<FullClassName>LinkRegistrySync.App</FullClassName>
+		<ClientId>A3F9C214-8B1E-4D7A-9E62-4C1F8A2B5E10</ClientId>
+		<VendorId>BIM_DEPT</VendorId>
+		<VendorDescription>BIM Department Tools</VendorDescription>
+	</AddIn>
+</RevitAddIns>
