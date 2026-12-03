@@ -83,6 +83,16 @@ namespace LinkRegistrySync
                 ToolTip = "Принудительно обновляет и подгружает все корневые связи в проекте, включая выгруженные.",
                 LargeImage = LoadIcon("reload_32.png")
             };
+            var publishCoordsBtn = new PushButtonData(
+                name: "PublishCoordsBtn",
+                text: "Передать\nкоординаты",
+                assemblyName: assemblyPath,
+                className: "LinkRegistrySync.Commands.PublishCoordinatesCommand")
+            {
+                ToolTip = "Передает общие координаты из текущей модели во все загруженные корневые связи и сохраняет их положения.",
+                LargeImage = LoadIcon("coords_32.png")
+            };
+            panel.AddItem(publishCoordsBtn);
 
             reloadSplit.AddPushButton(reloadLoadedData);
             reloadSplit.AddPushButton(reloadSelectedData);

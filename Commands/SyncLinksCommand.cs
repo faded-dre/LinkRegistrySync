@@ -94,6 +94,7 @@ namespace LinkRegistrySync.Commands
                         targetWsId = GetOrCreateWorkset(doc, entry.WorksetName.Trim());
                     }
 
+                    // Если связь уже есть в проекте — обновляем рабочий набор и перезагружаем
                     if (existingByFileName.TryGetValue(fileName, out RevitLinkType? existingType))
                     {
                         try
@@ -111,6 +112,7 @@ namespace LinkRegistrySync.Commands
                         continue;
                     }
 
+                    // Новая связь
                     try
                     {
                         ModelPath modelPath = ModelPathUtils.ConvertUserVisiblePathToModelPath(filePath);
@@ -128,7 +130,7 @@ namespace LinkRegistrySync.Commands
                             "Origin",
                             StringComparison.OrdinalIgnoreCase);
 
-                        RevitLinkInstance? instance = null;
+                        RevitLinkInstance? instance;
                         if (useShared)
                         {
                             try
@@ -181,6 +183,21 @@ namespace LinkRegistrySync.Commands
 
             TaskDialog.Show("Синхронизация связей", report.ToString());
             return Result.Succeeded;
+        }
+
+        private static bool TryAcquireFromLink(Document doc, RevitLinkInstance donorInstance, out string error)
+        {
+            error = string.Empty;
+            try
+            {
+                doc.AcquireCoordinates(donorInstance.Id);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
         }
 
         private static string GetLinkFileName(RevitLinkType lt)

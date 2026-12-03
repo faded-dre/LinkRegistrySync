@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -6,6 +7,8 @@ using System.Linq;
 using System.Reflection;
 using System.Windows;
 using ClosedXML.Excel;
+using LinkRegistrySync.Models;
+using LinkRegistrySync.Services;
 using Microsoft.Win32;
 
 namespace LinkRegistrySync.Views
@@ -34,18 +37,89 @@ namespace LinkRegistrySync.Views
 
             foreach (string path in dialog.FileNames)
             {
-                if (_items.Any(i => string.Equals(i.FilePath, path, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                _items.Add(new BuilderLinkItem
-                {
-                    FilePath = path,
-                    WorksetName = GuessWorksetName(Path.GetFileNameWithoutExtension(path)),
-                    Positioning = "Shared"
-                });
+                AddOrSkipItem(
+                    filePath: path,
+                    worksetName: GuessWorksetName(Path.GetFileNameWithoutExtension(path)),
+                    positioning: "Shared");
             }
 
             UpdateCount();
+        }
+
+        private void ImportExcel_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = "Excel Реестры (*.xlsx)|*.xlsx",
+                Multiselect = true,
+                Title = "Выберите существующие реестры связей (.xlsx)"
+            };
+
+            if (dialog.ShowDialog() != true)
+                return;
+
+            int added = 0;
+            int skippedDuplicates = 0;
+            var errors = new List<string>();
+
+            foreach (string xlsxPath in dialog.FileNames)
+            {
+                try
+                {
+                    List<LinkEntry> entries = RegistryReader.Read(xlsxPath);
+                    foreach (LinkEntry entry in entries)
+                    {
+                        if (string.IsNullOrWhiteSpace(entry.FilePath))
+                            continue;
+
+                        string cleanPath = entry.FilePath.Trim();
+                        string cleanName = Path.GetFileNameWithoutExtension(cleanPath.Replace('/', '\\'));
+                        string wsName = string.IsNullOrWhiteSpace(entry.WorksetName)
+                            ? GuessWorksetName(cleanName)
+                            : entry.WorksetName.Trim();
+
+                        string pos = string.Equals(entry.Positioning?.Trim(), "Origin", StringComparison.OrdinalIgnoreCase)
+                            ? "Origin"
+                            : "Shared";
+
+                        if (AddOrSkipItem(cleanPath, wsName, pos))
+                            added++;
+                        else
+                            skippedDuplicates++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{Path.GetFileName(xlsxPath)}: {ex.Message}");
+                }
+            }
+
+            UpdateCount();
+
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(
+                    $"Импортировано: {added}, пропущено дублей: {skippedDuplicates}\n\nОшибки:\n• " +
+                    string.Join("\n• ", errors),
+                    "Импорт из Excel",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private bool AddOrSkipItem(string filePath, string worksetName, string positioning)
+        {
+            string normalized = filePath.Trim();
+            if (_items.Any(i => string.Equals(i.FilePath, normalized, StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            _items.Add(new BuilderLinkItem
+            {
+                FilePath = normalized,
+                WorksetName = worksetName,
+                Positioning = positioning
+            });
+            return true;
         }
 
         private void RemoveItem_Click(object sender, RoutedEventArgs e)
@@ -67,7 +141,7 @@ namespace LinkRegistrySync.Views
         {
             if (_items.Count == 0)
             {
-                MessageBox.Show("Добавьте хотя бы один файл .rvt.", "Пустой список",
+                MessageBox.Show("Добавьте хотя бы один файл .rvt или импортируйте реестр .xlsx.", "Пустой список",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -144,7 +218,11 @@ namespace LinkRegistrySync.Views
         private string _positioning = "Shared";
 
         public string FilePath { get; set; } = string.Empty;
-        public string FileName => Path.GetFileName(FilePath);
+
+        public string FileName =>
+            string.IsNullOrWhiteSpace(FilePath)
+                ? string.Empty
+                : Path.GetFileName(FilePath.Replace('/', '\\'));
 
         public string WorksetName
         {
