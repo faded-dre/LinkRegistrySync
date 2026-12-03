@@ -2,6 +2,8 @@
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Autodesk.Revit.UI;
 
 namespace LinkRegistrySync
@@ -43,7 +45,8 @@ namespace LinkRegistrySync
                 assemblyName: assemblyPath,
                 className: "LinkRegistrySync.Commands.SyncLinksCommand")
             {
-                ToolTip = "Загружает актуальные связи по Excel-реестру, удаляет лишние и распределяет по рабочим наборам."
+                ToolTip = "Открывает менеджер связей: синхронизация по Excel-реестру, выбор связей и чистка лишних.",
+                LargeImage = LoadIcon("sync_32.png")
             };
             panel.AddItem(syncBtnData);
 
@@ -57,7 +60,18 @@ namespace LinkRegistrySync
                 assemblyName: assemblyPath,
                 className: "LinkRegistrySync.Commands.ReloadLoadedLinksCommand")
             {
-                ToolTip = "Обновляет только активные (загруженные) связи. Выгруженные не трогает."
+                ToolTip = "Обновляет только активные (загруженные) связи. Выгруженные не трогает.",
+                LargeImage = LoadIcon("reload_32.png")
+            };
+
+            var reloadSelectedData = new PushButtonData(
+                name: "ReloadSelectedBtn",
+                text: "Обновить\nвыбранные",
+                assemblyName: assemblyPath,
+                className: "LinkRegistrySync.Commands.ReloadSelectedLinksCommand")
+            {
+                ToolTip = "Обновляет связи, выделенные на виде, или открывает список для выбора.",
+                LargeImage = LoadIcon("reload_32.png")
             };
 
             var reloadAllData = new PushButtonData(
@@ -66,10 +80,12 @@ namespace LinkRegistrySync
                 assemblyName: assemblyPath,
                 className: "LinkRegistrySync.Commands.ReloadAllLinksCommand")
             {
-                ToolTip = "Принудительно обновляет и подгружает все корневые связи в проекте, включая выгруженные."
+                ToolTip = "Принудительно обновляет и подгружает все корневые связи в проекте, включая выгруженные.",
+                LargeImage = LoadIcon("reload_32.png")
             };
 
             reloadSplit.AddPushButton(reloadLoadedData);
+            reloadSplit.AddPushButton(reloadSelectedData);
             reloadSplit.AddPushButton(reloadAllData);
             reloadSplit.IsSynchronizedWithCurrentItem = false;
 
@@ -83,7 +99,8 @@ namespace LinkRegistrySync
                 assemblyName: assemblyPath,
                 className: "LinkRegistrySync.Commands.ExportExcelLinksCommand")
             {
-                ToolTip = "Сохраняет реестр текущих связей в .xlsx по встроенному шаблону."
+                ToolTip = "Сохраняет реестр текущих связей в .xlsx по встроенному шаблону.",
+                LargeImage = LoadIcon("export_32.png")
             };
 
             var exportBatchData = new PushButtonData(
@@ -92,16 +109,58 @@ namespace LinkRegistrySync
                 assemblyName: assemblyPath,
                 className: "LinkRegistrySync.Commands.ExportBatchLinksCommand")
             {
-                ToolTip = "Создает .bat скрипт для запуска на сервере с пересчетом путей под Navisworks."
+                ToolTip = "Создает .bat скрипт для запуска на сервере с пересчетом путей под Navisworks.",
+                LargeImage = LoadIcon("export_32.png")
             };
 
             exportSplit.AddPushButton(exportExcelData);
             exportSplit.AddPushButton(exportBatchData);
             exportSplit.IsSynchronizedWithCurrentItem = false;
 
+            // 4. Конструктор реестра связей
+            var builderBtnData = new PushButtonData(
+                name: "BuildRegistryBtn",
+                text: "Конструктор\nреестра",
+                assemblyName: assemblyPath,
+                className: "LinkRegistrySync.Commands.BuildRegistryCommand")
+            {
+                ToolTip = "Позволяет собрать новый Excel-реестр связей из выбранных .rvt файлов.",
+                LargeImage = LoadIcon("builder_32.png")
+            };
+            panel.AddItem(builderBtnData);
+
             return Result.Succeeded;
         }
 
         public Result OnShutdown(UIControlledApplication application) => Result.Succeeded;
+
+        private static ImageSource? LoadIcon(string fileName)
+        {
+            try
+            {
+                Assembly asm = Assembly.GetExecutingAssembly();
+                string? resourceName = asm.GetManifestResourceNames()
+                    .FirstOrDefault(n => n.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+
+                if (resourceName == null)
+                    return null;
+
+                using Stream? stream = asm.GetManifestResourceStream(resourceName);
+                if (stream == null)
+                    return null;
+
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.StreamSource = stream;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 }
