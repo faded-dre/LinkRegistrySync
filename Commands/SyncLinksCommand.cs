@@ -1,10 +1,13 @@
-﻿using System.IO;
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using LinkRegistrySync.Models;
-using LinkRegistrySync.Services;
-using Microsoft.Win32;
+using LinkRegistrySync.Views;
 
 namespace LinkRegistrySync.Commands
 {
@@ -15,204 +18,227 @@ namespace LinkRegistrySync.Commands
         {
             Document doc = commandData.Application.ActiveUIDocument.Document;
 
-            var dialog = new OpenFileDialog
-            {
-                Filter = "Excel Files (*.xlsx)|*.xlsx",
-                Title = "Выберите реестр актуальных связей"
-            };
+            var existingLinks = new FilteredElementCollector(doc)
+                .OfClass(typeof(RevitLinkType))
+                .Cast<RevitLinkType>()
+                .Where(lt => !lt.IsNestedLink)
+                .ToList();
 
-            if (dialog.ShowDialog() != true)
+            var existingByFileName = new Dictionary<string, RevitLinkType>(StringComparer.OrdinalIgnoreCase);
+            foreach (var lt in existingLinks)
+            {
+                string existingName = GetLinkFileName(lt);
+                if (!string.IsNullOrEmpty(existingName) && !existingByFileName.ContainsKey(existingName))
+                    existingByFileName[existingName] = lt;
+            }
+
+            var projectWorksets = doc.IsWorkshared
+                ? new FilteredWorksetCollector(doc)
+                    .OfKind(WorksetKind.UserWorkset)
+                    .Select(w => w.Name)
+                    .ToList()
+                : new List<string>();
+
+            var window = new LinkManagerWindow(existingByFileName.Keys, projectWorksets);
+            if (window.ShowDialog() != true)
                 return Result.Cancelled;
 
-            List<LinkEntry> registry;
-            try
-            {
-                registry = RegistryReader.Read(dialog.FileName);
-            }
-            catch (Exception ex)
-            {
-                TaskDialog.Show("Ошибка чтения", $"Не удалось прочитать таблицу:\n{ex.Message}");
-                return Result.Failed;
-            }
-
-            string currentFileName = GetCurrentModelFileName(doc);
-            var registryByFileName = new Dictionary<string, LinkEntry>(StringComparer.OrdinalIgnoreCase);
-            var errors = new List<string>();
-
-            foreach (var entry in registry)
-            {
-                string fileName = Path.GetFileName(entry.FilePath);
-
-                // Пропускаем текущую открытую модель
-                if (!string.IsNullOrEmpty(currentFileName) &&
-                    fileName.Equals(currentFileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!File.Exists(entry.FilePath))
-                {
-                    errors.Add($"Файл не найден: {entry.FilePath}");
-                    continue;
-                }
-
-                registryByFileName[fileName] = entry;
-            }
+            List<LinkEntry> entries = window.SelectedEntries;
+            HashSet<string> linksToDelete = window.LinksToDelete;
 
             int addedCount = 0;
+            int updatedCount = 0;
             int deletedCount = 0;
+            var warnings = new List<string>();
 
-            using (Transaction tx = new Transaction(doc, "Синхронизация связей по реестру"))
+            using (var tx = new Transaction(doc, "Синхронизация связей по реестру"))
             {
                 tx.Start();
 
-                var worksets = doc.IsWorkshared
-                    ? new FilteredWorksetCollector(doc)
-                        .OfKind(WorksetKind.UserWorkset)
-                        .ToDictionary(w => w.Name, w => w.Id, StringComparer.OrdinalIgnoreCase)
-                    : new Dictionary<string, WorksetId>();
-
-                var existingLinkTypes = new FilteredElementCollector(doc)
-                    .OfClass(typeof(RevitLinkType))
-                    .Cast<RevitLinkType>()
-                    .Where(lt => !lt.IsNestedLink)
-                    .ToList();
-
-                var existingMap = new Dictionary<string, RevitLinkType>(StringComparer.OrdinalIgnoreCase);
-
-                // 1. Удаление связей, которых нет в реестре
-                foreach (var linkType in existingLinkTypes)
+                // 1. Удаляем только те лишние связи, которые пользователь отметил в окне
+                foreach (string linkNameToDelete in linksToDelete)
                 {
-                    string fileName = linkType.Name;
-                    if (!registryByFileName.ContainsKey(fileName))
+                    if (existingByFileName.TryGetValue(linkNameToDelete, out RevitLinkType? ltToDelete))
                     {
                         try
                         {
-                            doc.Delete(linkType.Id);
+                            doc.Delete(ltToDelete.Id);
                             deletedCount++;
                         }
                         catch (Exception ex)
                         {
-                            errors.Add($"Не удалось удалить {fileName}: {ex.Message}");
+                            warnings.Add($"Не удалось удалить {linkNameToDelete}: {ex.Message}");
                         }
-                    }
-                    else
-                    {
-                        existingMap[fileName] = linkType;
                     }
                 }
 
-                // 2. Загрузка новых связей и распределение по рабочим наборам
-                foreach (var kvp in registryByFileName)
+                // 2. Добавление новых и обновление существующих связей
+                foreach (var entry in entries)
                 {
-                    string fileName = kvp.Key;
-                    LinkEntry entry = kvp.Value;
+                    if (string.IsNullOrWhiteSpace(entry.FilePath))
+                        continue;
 
-                    WorksetId? targetWorksetId = null;
+                    string filePath = entry.FilePath.Trim();
+                    string fileName = ExtractFileName(filePath);
+                    bool isRsn = filePath.StartsWith("RSN://", StringComparison.OrdinalIgnoreCase);
+
+                    if (!isRsn && !File.Exists(filePath))
+                    {
+                        warnings.Add($"Файл не найден: {filePath}");
+                        continue;
+                    }
+
+                    WorksetId? targetWsId = null;
                     if (doc.IsWorkshared && !string.IsNullOrWhiteSpace(entry.WorksetName))
                     {
-                        if (!worksets.TryGetValue(entry.WorksetName, out WorksetId? wsId))
-                        {
-                            Workset newWs = Workset.Create(doc, entry.WorksetName);
-                            wsId = newWs.Id;
-                            worksets[entry.WorksetName] = wsId;
-                        }
-                        targetWorksetId = wsId;
+                        targetWsId = GetOrCreateWorkset(doc, entry.WorksetName.Trim());
                     }
 
-                    RevitLinkType linkType;
-                    RevitLinkInstance? linkInstance = null;
-
-                    if (existingMap.TryGetValue(fileName, out var existingType))
-                    {
-                        linkType = existingType;
-                        linkInstance = new FilteredElementCollector(doc)
-                            .OfClass(typeof(RevitLinkInstance))
-                            .Cast<RevitLinkInstance>()
-                            .FirstOrDefault(i => i.GetTypeId() == linkType.Id);
-                    }
-                    else
+                    if (existingByFileName.TryGetValue(fileName, out RevitLinkType? existingType))
                     {
                         try
                         {
-                            ModelPath modelPath = ModelPathUtils.ConvertUserVisiblePathToModelPath(entry.FilePath);
-                            var options = new RevitLinkOptions(relative: false);
-                            LinkLoadResult loadResult = RevitLinkType.Create(doc, modelPath, options);
+                            if (targetWsId != null)
+                                AssignWorksetToLink(doc, existingType, targetWsId);
 
-                            if (loadResult.LoadResult != LinkLoadResultType.LinkLoaded)
-                            {
-                                errors.Add($"Ошибка загрузки {fileName}: {loadResult.LoadResult}");
-                                continue;
-                            }
-
-                            linkType = (RevitLinkType)doc.GetElement(loadResult.ElementId);
-                            ImportPlacement placement = entry.Positioning.Equals("Shared", StringComparison.OrdinalIgnoreCase)
-                                ? ImportPlacement.Shared
-                                : ImportPlacement.Origin;
-
-                            try
-                            {
-                                linkInstance = RevitLinkInstance.Create(doc, linkType.Id, placement);
-                            }
-                            catch (Autodesk.Revit.Exceptions.InvalidOperationException)
-                            {
-                                linkInstance = RevitLinkInstance.Create(doc, linkType.Id, ImportPlacement.Origin);
-                                errors.Add($"{fileName}: общие координаты не настроены, вставлено по Origin.");
-                            }
-
-                            linkInstance.Pinned = true;
-                            addedCount++;
+                            existingType.Reload();
+                            updatedCount++;
                         }
                         catch (Exception ex)
                         {
-                            errors.Add($"Сбой при добавлении {fileName}: {ex.Message}");
-                            continue;
+                            warnings.Add($"Ошибка обновления {fileName}: {ex.Message}");
                         }
+                        continue;
                     }
 
-                    if (targetWorksetId != null)
+                    try
                     {
-                        SetWorkset(linkType, targetWorksetId);
-                        if (linkInstance != null)
-                            SetWorkset(linkInstance, targetWorksetId);
+                        ModelPath modelPath = ModelPathUtils.ConvertUserVisiblePathToModelPath(filePath);
+                        var options = new RevitLinkOptions(false);
+                        LinkLoadResult loadResult = RevitLinkType.Create(doc, modelPath, options);
+
+                        if (loadResult.LoadResult != LinkLoadResultType.LinkLoaded)
+                        {
+                            warnings.Add($"Связь {fileName} не загружена ({loadResult.LoadResult}).");
+                            continue;
+                        }
+
+                        bool useShared = !string.Equals(
+                            entry.Positioning?.Trim(),
+                            "Origin",
+                            StringComparison.OrdinalIgnoreCase);
+
+                        RevitLinkInstance? instance = null;
+                        if (useShared)
+                        {
+                            try
+                            {
+                                instance = RevitLinkInstance.Create(doc, loadResult.ElementId, ImportPlacement.Shared);
+                            }
+                            catch
+                            {
+                                instance = RevitLinkInstance.Create(doc, loadResult.ElementId, ImportPlacement.Origin);
+                                warnings.Add($"{fileName}: не удалось разместить по общим координатам, вставлено по Origin.");
+                            }
+                        }
+                        else
+                        {
+                            instance = RevitLinkInstance.Create(doc, loadResult.ElementId, ImportPlacement.Origin);
+                        }
+
+                        if (targetWsId != null)
+                        {
+                            Element? linkTypeElem = doc.GetElement(loadResult.ElementId);
+                            if (linkTypeElem != null)
+                                SetElementWorkset(linkTypeElem, targetWsId);
+                            if (instance != null)
+                                SetElementWorkset(instance, targetWsId);
+                        }
+
+                        addedCount++;
+                    }
+                    catch (Exception ex)
+                    {
+                        warnings.Add($"Ошибка загрузки {fileName}: {ex.Message}");
                     }
                 }
 
                 tx.Commit();
             }
 
-            string report = $"Загружено связей: {addedCount}\nУдалено лишних: {deletedCount}";
-            if (errors.Count > 0)
-                report += "\n\nПредупреждения:\n" + string.Join("\n", errors);
+            var report = new StringBuilder();
+            report.AppendLine($"Добавлено: {addedCount}");
+            report.AppendLine($"Обновлено: {updatedCount}");
+            report.AppendLine($"Удалено: {deletedCount}");
 
-            TaskDialog.Show("Синхронизация завершена", report);
+            if (warnings.Count > 0)
+            {
+                report.AppendLine();
+                report.AppendLine("Предупреждения:");
+                foreach (string w in warnings)
+                    report.AppendLine($"• {w}");
+            }
+
+            TaskDialog.Show("Синхронизация связей", report.ToString());
             return Result.Succeeded;
         }
 
-        private static string GetCurrentModelFileName(Document doc)
+        private static string GetLinkFileName(RevitLinkType lt)
         {
-            if (doc.IsWorkshared)
+            try
             {
-                ModelPath? centralPath = doc.GetWorksharingCentralModelPath();
-                if (centralPath != null && !centralPath.Empty)
+                ExternalFileReference extRef = lt.GetExternalFileReference();
+                if (extRef != null)
                 {
-                    string visiblePath = ModelPathUtils.ConvertModelPathToUserVisiblePath(centralPath);
-                    return Path.GetFileName(visiblePath);
+                    ModelPath mp = extRef.GetAbsolutePath();
+                    if (mp != null && !mp.Empty)
+                    {
+                        string visiblePath = ModelPathUtils.ConvertModelPathToUserVisiblePath(mp);
+                        return ExtractFileName(visiblePath);
+                    }
                 }
             }
+            catch { }
 
-            return string.IsNullOrEmpty(doc.PathName)
-                ? string.Empty
-                : Path.GetFileName(doc.PathName);
+            return lt.Name;
         }
 
-        private static void SetWorkset(Element elem, WorksetId worksetId)
+        private static string ExtractFileName(string path)
         {
-            Parameter param = elem.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM);
+            return Path.GetFileName(path.Replace('/', '\\'));
+        }
+
+        private static WorksetId GetOrCreateWorkset(Document doc, string worksetName)
+        {
+            Workset? existing = new FilteredWorksetCollector(doc)
+                .OfKind(WorksetKind.UserWorkset)
+                .FirstOrDefault(w => string.Equals(w.Name, worksetName, StringComparison.OrdinalIgnoreCase));
+
+            if (existing != null)
+                return existing.Id;
+
+            Workset created = Workset.Create(doc, worksetName);
+            return created.Id;
+        }
+
+        private static void AssignWorksetToLink(Document doc, RevitLinkType linkType, WorksetId worksetId)
+        {
+            SetElementWorkset(linkType, worksetId);
+
+            var instances = new FilteredElementCollector(doc)
+                .OfClass(typeof(RevitLinkInstance))
+                .Cast<RevitLinkInstance>()
+                .Where(i => i.GetTypeId() == linkType.Id);
+
+            foreach (var inst in instances)
+                SetElementWorkset(inst, worksetId);
+        }
+
+        private static void SetElementWorkset(Element elem, WorksetId worksetId)
+        {
+            Parameter? param = elem.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM);
             if (param != null && !param.IsReadOnly)
-            {
                 param.Set(worksetId.IntegerValue);
-            }
         }
     }
 }

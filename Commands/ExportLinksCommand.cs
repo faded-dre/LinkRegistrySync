@@ -13,94 +13,124 @@ using Microsoft.Win32;
 namespace LinkRegistrySync.Commands
 {
     [Transaction(TransactionMode.ReadOnly)]
-    public class ExportLinksCommand : IExternalCommand
+    public class ExportExcelLinksCommand : IExternalCommand
     {
-        private const string DefaultRevitServerHost = "192.168.0.21";
-        private const string DefaultLocalPrefix = @"X:\";
-        private const string DefaultServerPrefix = @"Z:\";
-
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             Document doc = commandData.Application.ActiveUIDocument.Document;
-
-            var linkTypes = new FilteredElementCollector(doc)
-                .OfClass(typeof(RevitLinkType))
-                .Cast<RevitLinkType>()
-                .Where(lt => !lt.IsNestedLink)
-                .ToList();
+            List<RevitLinkType> linkTypes = LinkExportHelper.GetRootLinkTypes(doc);
 
             if (linkTypes.Count == 0)
             {
-                TaskDialog.Show("Экспорт связей", "В текущей модели нет корневых RVT-связей.");
+                TaskDialog.Show("Экспорт в Excel", "В текущей модели нет корневых RVT-связей.");
                 return Result.Succeeded;
             }
 
-            // 1. Сохранение Excel-реестра из встроенного шаблона
-            var saveXlsxDialog = new SaveFileDialog
+            var saveDialog = new SaveFileDialog
             {
                 Filter = "Excel Files (*.xlsx)|*.xlsx",
                 FileName = $"{Path.GetFileNameWithoutExtension(doc.Title)}_Реестр_связей.xlsx",
                 Title = "Сохранить реестр связей (.xlsx)"
             };
 
-            if (saveXlsxDialog.ShowDialog() != true)
+            if (saveDialog.ShowDialog() != true)
                 return Result.Cancelled;
-
-            var exportedPaths = new List<string>();
 
             try
             {
-                ExportToExcelFromTemplate(doc, linkTypes, saveXlsxDialog.FileName, exportedPaths);
+                int count = LinkExportHelper.ExportToExcel(doc, linkTypes, saveDialog.FileName);
+                TaskDialog.Show("Экспорт в Excel", $"Экспортировано связей: {count}\nФайл: {saveDialog.FileName}");
+                return Result.Succeeded;
             }
             catch (Exception ex)
             {
                 TaskDialog.Show("Ошибка экспорта", $"Не удалось сформировать таблицу:\n{ex.Message}");
                 return Result.Failed;
             }
+        }
+    }
 
-            // 2. Создание .bat файла для Navisworks с переводом путей под сервер
-            var askBat = new TaskDialog("Батч-скрипт Navisworks")
+    [Transaction(TransactionMode.ReadOnly)]
+    public class ExportBatchLinksCommand : IExternalCommand
+    {
+        private const string DefaultRealBase = @"K:\ПРОЕКТ 1 (Y)\ОБЪЕКТЫ\2026\10. СОПКА\07_РД";
+        private const string NavisRunnerPath = @"C:\Program Files\Autodesk\Navisworks Manage 2025\FileToolsTaskRunner.exe";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            Document doc = commandData.Application.ActiveUIDocument.Document;
+            List<RevitLinkType> linkTypes = LinkExportHelper.GetRootLinkTypes(doc);
+
+            if (linkTypes.Count == 0)
             {
-                MainInstruction = "Создать .bat файл для запуска на сервере?",
-                MainContent = $"Сервер Revit Server: {DefaultRevitServerHost}\nЗамена префикса: {DefaultLocalPrefix} -> {DefaultServerPrefix}",
-                CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No
-            };
-
-            string? batPath = null;
-            if (askBat.Show() == TaskDialogResult.Yes)
-            {
-                var saveBatDialog = new SaveFileDialog
-                {
-                    Filter = "Batch Script (*.bat)|*.bat",
-                    FileName = "Navisworks_Batch_Server.bat",
-                    Title = "Сохранить батч-скрипт для Navisworks"
-                };
-
-                if (saveBatDialog.ShowDialog() == true)
-                {
-                    batPath = saveBatDialog.FileName;
-                    WriteNavisworksBatch(
-                        batPath,
-                        exportedPaths,
-                        DefaultRevitServerHost,
-                        DefaultLocalPrefix,
-                        DefaultServerPrefix);
-                }
+                TaskDialog.Show("Экспорт .bat", "В текущей модели нет корневых RVT-связей.");
+                return Result.Succeeded;
             }
 
-            string msg = $"Экспортировано связей: {exportedPaths.Count}\nТаблица: {saveXlsxDialog.FileName}";
-            if (!string.IsNullOrEmpty(batPath))
-                msg += $"\nБатч-скрипт: {batPath}";
+            List<string> rawPaths = linkTypes
+                .Select<RevitLinkType, string>(lt => LinkExportHelper.GetLinkPath(lt))
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
-            TaskDialog.Show("Готово", msg);
-            return Result.Succeeded;
+            if (rawPaths.Count == 0)
+            {
+                TaskDialog.Show("Экспорт .bat", "Не удалось определить пути ни для одной связи.");
+                return Result.Succeeded;
+            }
+
+            string cleanTitle = SanitizeFileName(Path.GetFileNameWithoutExtension(doc.Title));
+            var saveDialog = new SaveFileDialog
+            {
+                Filter = "Batch Script (*.bat)|*.bat",
+                FileName = $"Navisworks_{cleanTitle}.bat",
+                Title = "Сохранить батч-скрипт для Navisworks"
+            };
+
+            if (saveDialog.ShowDialog() != true)
+                return Result.Cancelled;
+
+            try
+            {
+                LinkExportHelper.WriteNavisworksBatch(
+                    saveDialog.FileName,
+                    cleanTitle,
+                    DefaultRealBase,
+                    NavisRunnerPath,
+                    rawPaths);
+
+                TaskDialog.Show(
+                    "Экспорт .bat",
+                    $"Добавлено связей: {rawPaths.Count}\nREAL_BASE: {DefaultRealBase}\nФайл: {saveDialog.FileName}");
+                return Result.Succeeded;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("Ошибка экспорта .bat", $"Не удалось создать скрипт:\n{ex.Message}");
+                return Result.Failed;
+            }
         }
 
-        private static void ExportToExcelFromTemplate(
-            Document doc,
-            List<RevitLinkType> linkTypes,
-            string outputPath,
-            List<string> exportedPaths)
+        private static string SanitizeFileName(string name)
+        {
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+                name = name.Replace(invalid, '_');
+            return string.IsNullOrWhiteSpace(name) ? "Model" : name;
+        }
+    }
+
+    internal static class LinkExportHelper
+    {
+        public static List<RevitLinkType> GetRootLinkTypes(Document doc)
+        {
+            return new FilteredElementCollector(doc)
+                .OfClass(typeof(RevitLinkType))
+                .Cast<RevitLinkType>()
+                .Where(lt => !lt.IsNestedLink)
+                .ToList();
+        }
+
+        public static int ExportToExcel(Document doc, List<RevitLinkType> linkTypes, string outputPath)
         {
             Assembly asm = Assembly.GetExecutingAssembly();
             string? resourceName = asm.GetManifestResourceNames()
@@ -113,14 +143,12 @@ namespace LinkRegistrySync.Commands
             using var workbook = new XLWorkbook(templateStream);
             var ws = workbook.Worksheets.First();
 
-            // Очищаем содержимое строк начиная со 2-й, сохраняя форматирование и валидацию
             int lastRow = ws.LastRowUsed()?.RowNumber() ?? 2;
             for (int r = 2; r <= Math.Max(lastRow, 30); r++)
             {
                 ws.Range(r, 1, r, 4).Clear(XLClearOptions.Contents);
             }
 
-            // Собираем экземпляры связей для определения рабочего набора и позиционирования
             var instancesByTypeId = new FilteredElementCollector(doc)
                 .OfClass(typeof(RevitLinkInstance))
                 .Cast<RevitLinkInstance>()
@@ -128,6 +156,8 @@ namespace LinkRegistrySync.Commands
                 .ToDictionary(g => g.Key, g => g.First());
 
             int rowIndex = 2;
+            int exported = 0;
+
             foreach (var lt in linkTypes)
             {
                 string path = GetLinkPath(lt);
@@ -143,16 +173,15 @@ namespace LinkRegistrySync.Commands
                 ws.Cell(rowIndex, 3).Value = positioning;
                 ws.Cell(rowIndex, 4).Value = $"{lt.Name} ({lt.GetLinkedFileStatus()})";
 
-                if (!string.IsNullOrWhiteSpace(path))
-                    exportedPaths.Add(path);
-
+                exported++;
                 rowIndex++;
             }
 
             workbook.SaveAs(outputPath);
+            return exported;
         }
 
-        private static string GetLinkPath(RevitLinkType lt)
+        public static string GetLinkPath(RevitLinkType lt)
         {
             try
             {
@@ -186,53 +215,186 @@ namespace LinkRegistrySync.Commands
             return ws?.Name ?? string.Empty;
         }
 
-        private static void WriteNavisworksBatch(
+        public static void WriteNavisworksBatch(
             string batPath,
-            List<string> paths,
-            string revitServerHost,
-            string localPrefix,
-            string serverPrefix)
+            string nwdCustomName,
+            string realBase,
+            string navisRunnerPath,
+            List<string> rawPaths)
         {
+            string normalizedBase = realBase.TrimEnd('\\');
+            var wPaths = new List<string>();
+            var nwcFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (string raw in rawPaths)
+            {
+                string mapped = MapToSubstDrive(raw, normalizedBase);
+                wPaths.Add(mapped);
+
+                string? dir = Path.GetDirectoryName(mapped);
+                if (!string.IsNullOrWhiteSpace(dir))
+                    nwcFolders.Add(dir);
+            }
+
             var sb = new StringBuilder();
             sb.AppendLine("@echo off");
-            sb.AppendLine("chcp 65001 >nul");
-            sb.AppendLine($"REM Автоматически сгенерированный батч-скрипт для Navisworks (Revit Server: {revitServerHost})");
-            sb.AppendLine($"REM Преобразование локального префикса [{localPrefix}] и RSN://{revitServerHost}/ в [{serverPrefix}]");
+            sb.AppendLine("chcp 65001 > nul");
+            sb.AppendLine(":: Включаем расширенную обработку переменных для функции фильтрации");
+            sb.AppendLine("setlocal enabledelayedexpansion");
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 0: НАСТРОЙКИ ИМЕНИ ФАЙЛА");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: 1. Имя NWD файла (без даты и без .nwd)");
+            sb.AppendLine($"set \"NWD_CUSTOM_NAME={nwdCustomName}\"");
+            sb.AppendLine();
+            sb.AppendLine(":: 2. Получаем текущую дату в формате YYYYMMDD");
+            sb.AppendLine("for /f \"tokens=2 delims==\" %%I in ('wmic os get localdatetime /value') do set datetime=%%I");
+            sb.AppendLine("set \"CURRENT_DATE=%datetime:~0,8%\"");
+            sb.AppendLine();
+            sb.AppendLine(":: 3. Формируем итоговое имя файла");
+            sb.AppendLine("set \"FINAL_NWD_NAME=%CURRENT_DATE%_%NWD_CUSTOM_NAME%.nwd\"");
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 1: НАСТРОЙКИ ПУТЕЙ И ОБХОД ЛИМИТА 260 СИМВОЛОВ");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine($"set \"REAL_BASE={normalizedBase}\"");
+            sb.AppendLine();
+            sb.AppendLine(":: 1. Отмонтируем диск W:, если он завис после прошлого сбоя");
+            sb.AppendLine("subst W: /d >nul 2>&1");
+            sb.AppendLine();
+            sb.AppendLine(":: 2. Проверяем, видит ли скрипт исходную папку");
+            sb.AppendLine("if not exist \"%REAL_BASE%\\\" (");
+            sb.AppendLine("    echo [ОШИБКА] Исходная папка не найдена:");
+            sb.AppendLine("    echo \"%REAL_BASE%\"");
+            sb.AppendLine("    echo.");
+            sb.AppendLine("    echo Возможные причины:");
+            sb.AppendLine("    echo 1. Нет доступа к базовой папке на сервере");
+            sb.AppendLine("    echo 2. Скрипт сохранен не в той кодировке. Сохраните файл в кодировке \"UTF-8\".");
+            sb.AppendLine("    echo.");
+            sb.AppendLine("    pause");
+            sb.AppendLine("    exit /b");
+            sb.AppendLine(")");
+            sb.AppendLine();
+            sb.AppendLine(":: 3. Создаем виртуальный диск W:");
+            sb.AppendLine("subst W: \"%REAL_BASE%\"");
+            sb.AppendLine();
+            sb.AppendLine(":: 4. Проверяем, успешно ли создался диск");
+            sb.AppendLine("if not exist W:\\ (");
+            sb.AppendLine("    echo [ОШИБКА] Не удалось создать виртуальный диск W:. Возможно, буква W уже занята системой.");
+            sb.AppendLine("    pause");
+            sb.AppendLine("    exit /b");
+            sb.AppendLine(")");
+            sb.AppendLine();
+            sb.AppendLine("set \"BASE_DIR=W:\"");
+            sb.AppendLine();
+            sb.AppendLine(":: Папка для NWC файлов (вспомогательная)");
+            sb.AppendLine("set \"UNC_DEST=%BASE_DIR%\\0. ОБЩИЕ ПАПКИ РД\\3. SHARED МОДЕЛИ\\0. ОБЩАЯ МОДЕЛЬ\\1. NWC\\2. МФЦ\"");
+            sb.AppendLine("if not exist \"%UNC_DEST%\" mkdir \"%UNC_DEST%\"");
+            sb.AppendLine();
+            sb.AppendLine(":: Папка для готового NWD файла (конечная)");
+            sb.AppendLine("set \"NWD_DEST=%BASE_DIR%\\0. ОБЩИЕ ПАПКИ РД\\3. SHARED МОДЕЛИ\\0. ОБЩАЯ МОДЕЛЬ\\3. NWD\\2. МФЦ\"");
+            sb.AppendLine("if not exist \"%NWD_DEST%\" mkdir \"%NWD_DEST%\"");
+            sb.AppendLine();
+            sb.AppendLine($"set \"NAVIS_RUNNER={navisRunnerPath}\"");
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 2: ФОРМИРОВАНИЕ СПИСКА (Функция отсева бэкапов)");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine("type nul > \"%~dp0rvt_list.txt\"");
             sb.AppendLine();
 
-            foreach (var rawPath in paths)
+            foreach (string wPath in wPaths)
             {
-                string serverPath = ConvertToServerPath(rawPath, localPrefix, serverPrefix);
-                sb.AppendLine($"REM Исходный путь: {rawPath}");
-                sb.AppendLine($"echo Processing: \"{serverPath}\"");
+                sb.AppendLine($"call :AddFiles \"{wPath}\"");
             }
 
             sb.AppendLine();
-            sb.AppendLine("pause");
+            sb.AppendLine("goto :RunNavisworks");
+            sb.AppendLine();
+            sb.AppendLine(":: --- УМНАЯ ФУНКЦИЯ ОТСЕВА БЭКАПОВ ---");
+            sb.AppendLine(":AddFiles");
+            sb.AppendLine("for %%F in (%1) do (");
+            sb.AppendLine("    set \"fname=%%~nF\"");
+            sb.AppendLine("    if \"!fname:.00=!\"==\"!fname!\" (");
+            sb.AppendLine("        echo %%~fF >> \"%~dp0rvt_list.txt\"");
+            sb.AppendLine("    )");
+            sb.AppendLine(")");
+            sb.AppendLine("exit /b");
+            sb.AppendLine(":: -----------------------------------");
+            sb.AppendLine();
+            sb.AppendLine(":RunNavisworks");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 3: ЗАПУСК В NAVISWORKS");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine("echo Запуск генерации NWD...");
+            sb.AppendLine("start /wait \"\" \"%NAVIS_RUNNER%\" /i \"%~dp0rvt_list.txt\" /of \"%NWD_DEST%\\%FINAL_NWD_NAME%\" /log \"%~dp0navis_log.txt\"");
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 4: ИЗВЛЕЧЕНИЕ СГЕНЕРИРОВАННЫХ NWC ФАЙЛОВ");
+            sb.AppendLine(":: =====================================================================");
+
+            foreach (string folder in nwcFolders)
+            {
+                string nwcWildcard = Path.Combine(folder, "*.nwc");
+                sb.AppendLine($"for /f \"delims=\" %%G in ('dir /b /s \"{nwcWildcard}\" 2^>nul') do move /Y \"%%G\" \"%UNC_DEST%\" >nul");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 5: АРХИВАЦИЯ ПРОШЛЫХ ВЕРСИЙ NWD");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine("echo Архивация старых файлов NWD...");
+            sb.AppendLine("set \"ARCHIVE_DIR=%NWD_DEST%\\Архив\"");
+            sb.AppendLine("if not exist \"%ARCHIVE_DIR%\" mkdir \"%ARCHIVE_DIR%\"");
+            sb.AppendLine();
+            sb.AppendLine("for %%A in (\"%NWD_DEST%\\*.nwd\") do (");
+            sb.AppendLine("    if /I not \"%%~nxA\"==\"%FINAL_NWD_NAME%\" (");
+            sb.AppendLine("        move /Y \"%%A\" \"%ARCHIVE_DIR%\\\" >nul");
+            sb.AppendLine("    )");
+            sb.AppendLine(")");
+            sb.AppendLine();
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine(":: БЛОК 6: ОЧИСТКА И УДАЛЕНИЕ ВИРТУАЛЬНОГО ДИСКА");
+            sb.AppendLine(":: =====================================================================");
+            sb.AppendLine("del \"%~dp0rvt_list.txt\"");
+            sb.AppendLine("subst W: /d");
+            sb.AppendLine("echo Готово!");
+
             File.WriteAllText(batPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
 
-        private static string ConvertToServerPath(string rawPath, string localPrefix, string serverPrefix)
+        private static string MapToSubstDrive(string rawPath, string normalizedBase)
         {
-            if (string.IsNullOrWhiteSpace(rawPath))
-                return string.Empty;
+            string cleanRaw = rawPath.Trim();
 
-            if (rawPath.StartsWith("RSN://", StringComparison.OrdinalIgnoreCase))
+            if (cleanRaw.StartsWith("RSN://", StringComparison.OrdinalIgnoreCase))
             {
-                // RSN://192.168.0.21/Папка/Файл.rvt -> serverPrefix\Папка\Файл.rvt
-                string withoutScheme = rawPath.Substring("RSN://".Length).Replace('/', '\\');
+                string withoutScheme = cleanRaw.Substring("RSN://".Length).Replace('/', '\\');
                 int firstSlash = withoutScheme.IndexOf('\\');
-                string relativePart = firstSlash >= 0 ? withoutScheme.Substring(firstSlash + 1) : withoutScheme;
-                return Path.Combine(serverPrefix, relativePart);
+                string rel = firstSlash >= 0 ? withoutScheme.Substring(firstSlash + 1) : withoutScheme;
+                return @"W:\" + rel.TrimStart('\\');
             }
 
-            if (!string.IsNullOrEmpty(localPrefix) &&
-                rawPath.StartsWith(localPrefix, StringComparison.OrdinalIgnoreCase))
+            if (cleanRaw.StartsWith(normalizedBase + @"\", StringComparison.OrdinalIgnoreCase))
             {
-                return serverPrefix + rawPath.Substring(localPrefix.Length);
+                string rel = cleanRaw.Substring(normalizedBase.Length).TrimStart('\\');
+                return @"W:\" + rel;
             }
 
-            return rawPath;
+            if (cleanRaw.Length >= 3 && cleanRaw[1] == ':' && (cleanRaw[2] == '\\' || cleanRaw[2] == '/'))
+            {
+                string relFromDrive = cleanRaw.Substring(3).Replace('/', '\\');
+                const string marker = @"07_РД\";
+                int idx = relFromDrive.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    string afterMarker = relFromDrive.Substring(idx + marker.Length);
+                    return @"W:\" + afterMarker;
+                }
+            }
+
+            return cleanRaw;
         }
     }
 }

@@ -36,6 +36,7 @@ namespace LinkRegistrySync
 
             string assemblyPath = Assembly.GetExecutingAssembly().Location;
 
+            // 1. Синхронизация по Excel-реестру
             var syncBtnData = new PushButtonData(
                 name: "SyncLinksBtn",
                 text: "Синхронизация\nсвязей",
@@ -46,8 +47,9 @@ namespace LinkRegistrySync
             };
             panel.AddItem(syncBtnData);
 
-            var splitBtnData = new SplitButtonData("ReloadLinksSplit", "Обновить\nсвязи");
-            SplitButton splitBtn = (SplitButton)panel.AddItem(splitBtnData);
+            // 2. SplitButton: Обновление связей
+            var reloadSplitData = new SplitButtonData("ReloadLinksSplit", "Обновить\nсвязи");
+            SplitButton reloadSplit = (SplitButton)panel.AddItem(reloadSplitData);
 
             var reloadLoadedData = new PushButtonData(
                 name: "ReloadLoadedBtn",
@@ -67,19 +69,35 @@ namespace LinkRegistrySync
                 ToolTip = "Принудительно обновляет и подгружает все корневые связи в проекте, включая выгруженные."
             };
 
-            splitBtn.AddPushButton(reloadLoadedData);
-            splitBtn.AddPushButton(reloadAllData);
-            splitBtn.IsSynchronizedWithCurrentItem = false;
+            reloadSplit.AddPushButton(reloadLoadedData);
+            reloadSplit.AddPushButton(reloadAllData);
+            reloadSplit.IsSynchronizedWithCurrentItem = false;
 
-            var exportBtnData = new PushButtonData(
-                name: "ExportLinksBtn",
-                text: "Выгрузить\nреестр",
+            // 3. SplitButton: Выгрузка реестра и батч-скрипта
+            var exportSplitData = new SplitButtonData("ExportLinksSplit", "Выгрузить");
+            SplitButton exportSplit = (SplitButton)panel.AddItem(exportSplitData);
+
+            var exportExcelData = new PushButtonData(
+                name: "ExportExcelBtn",
+                text: "Выгрузить\nв Excel",
                 assemblyName: assemblyPath,
-                className: "LinkRegistrySync.Commands.ExportLinksCommand")
+                className: "LinkRegistrySync.Commands.ExportExcelLinksCommand")
             {
-                ToolTip = "Экспортирует текущие связи модели в шаблонный .xlsx и при необходимости формирует .bat для Navisworks."
+                ToolTip = "Сохраняет реестр текущих связей в .xlsx по встроенному шаблону."
             };
-            panel.AddItem(exportBtnData);
+
+            var exportBatchData = new PushButtonData(
+                name: "ExportBatchBtn",
+                text: "Выгрузить\n.bat файл",
+                assemblyName: assemblyPath,
+                className: "LinkRegistrySync.Commands.ExportBatchLinksCommand")
+            {
+                ToolTip = "Создает .bat скрипт для запуска на сервере с пересчетом путей под Navisworks."
+            };
+
+            exportSplit.AddPushButton(exportExcelData);
+            exportSplit.AddPushButton(exportBatchData);
+            exportSplit.IsSynchronizedWithCurrentItem = false;
 
             return Result.Succeeded;
         }
