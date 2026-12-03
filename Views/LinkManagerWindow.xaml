@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Менеджер связей — Синхронизация по реестру"
-        Height="660" Width="880"
-        MinHeight="520" MinWidth="740"
+        Height="680" Width="940"
+        MinHeight="540" MinWidth="780"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResizeWithGrip"
         Background="#F3F4F6"
@@ -12,7 +12,6 @@
         Foreground="#1F2937">
 
     <Window.Resources>
-        <!-- Стиль GroupBox как на референсе -->
         <Style TargetType="GroupBox">
             <Setter Property="BorderBrush" Value="#D1D5DB"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -44,7 +43,6 @@
             </Setter>
         </Style>
 
-        <!-- Обычная кнопка (белая с тонкой рамкой) -->
         <Style x:Key="SecondaryButton" TargetType="Button">
             <Setter Property="Background" Value="White"/>
             <Setter Property="Foreground" Value="#1F2937"/>
@@ -75,7 +73,6 @@
             </Setter>
         </Style>
 
-        <!-- Главная кнопка (бирюзовая как на референсе) -->
         <Style x:Key="PrimaryButton" TargetType="Button">
             <Setter Property="Background" Value="#006B8F"/>
             <Setter Property="Foreground" Value="White"/>
@@ -110,7 +107,7 @@
     <Grid Margin="14">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="1.35*"/>
+            <RowDefinition Height="1.4*"/>
             <RowDefinition Height="0.9*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -151,10 +148,12 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="220"/>
                         <ColumnDefinition Width="135"/>
+                        <ColumnDefinition Width="82"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="1" Text="Наименование связи" FontSize="11.5" Foreground="#6B7280"/>
                     <TextBlock Grid.Column="2" Text="Рабочий набор (можно изменить)" FontSize="11.5" Foreground="#6B7280" Margin="8,0,0,0"/>
                     <TextBlock Grid.Column="3" Text="Позиционирование" FontSize="11.5" Foreground="#6B7280" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="4" Text="Донор коорд." FontSize="11.5" Foreground="#6B7280" HorizontalAlignment="Center"/>
                 </Grid>
 
                 <!-- Список связей -->
@@ -170,6 +169,7 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="220"/>
                                                 <ColumnDefinition Width="135"/>
+                                                <ColumnDefinition Width="82"/>
                                             </Grid.ColumnDefinitions>
 
                                             <CheckBox Grid.Column="0"
@@ -194,6 +194,12 @@
                                                     Padding="6,3" VerticalAlignment="Center" HorizontalAlignment="Center">
                                                 <TextBlock Text="{Binding PositioningDisplay}" FontSize="11.5" Foreground="#334155"/>
                                             </Border>
+
+                                            <RadioButton Grid.Column="4" GroupName="CoordDonor"
+                                                         IsChecked="{Binding IsCoordDonor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                         VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                         ToolTip="Загрузить первой по Origin и забрать из неё общие координаты"
+                                                         Cursor="Hand"/>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -213,7 +219,9 @@
                         <Button Content="Выбрать все" Style="{StaticResource SecondaryButton}"
                                 Margin="0,0,6,0" Click="SelectAll_Click"/>
                         <Button Content="Снять все" Style="{StaticResource SecondaryButton}"
-                                Click="UnselectAll_Click"/>
+                                Margin="0,0,6,0" Click="UnselectAll_Click"/>
+                        <Button Content="Сбросить донора" Style="{StaticResource SecondaryButton}"
+                                Click="ClearDonor_Click"/>
                     </StackPanel>
 
                     <TextBlock x:Name="RegistryStatusText" Grid.Column="1"

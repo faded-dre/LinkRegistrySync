@@ -3,26 +3,15 @@
 	<PropertyGroup>
 		<TargetFramework>net8.0-windows</TargetFramework>
 		<UseWPF>true</UseWPF>
-		<PlatformTarget>x64</PlatformTarget>
-		<ImplicitUsings>enable</ImplicitUsings>
+		<ImplicitUsings>disable</ImplicitUsings>
 		<Nullable>enable</Nullable>
+		<PlatformTarget>x64</PlatformTarget>
+		<LangVersion>latest</LangVersion>
 		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-		<UseWPF>true</UseWPF>
 	</PropertyGroup>
 
 	<ItemGroup>
-	  <None Remove="Resources\Revit_Link_Registry_Template.xlsx" />
-	</ItemGroup>
-
-	<ItemGroup>
-	  <EmbeddedResource Include="Resources\Revit_Link_Registry_Template.xlsx" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<PackageReference Include="ClosedXML" Version="0.104.2" />
-	</ItemGroup>
-
-	<ItemGroup>
+		<!-- Если используешь Revit 2026 — поменяй 2025 на 2026 -->
 		<Reference Include="RevitAPI">
 			<HintPath>C:\Program Files\Autodesk\Revit 2025\RevitAPI.dll</HintPath>
 			<Private>false</Private>
@@ -33,18 +22,14 @@
 		</Reference>
 	</ItemGroup>
 
-	<Target Name="PostBuild" AfterTargets="PostBuildEvent">
-		<PropertyGroup>
-			<RevitAddinsDir>$(AppData)\Autodesk\Revit\Addins\2025</RevitAddinsDir>
-			<LibsDir>$(RevitAddinsDir)\Libs</LibsDir>
-		</PropertyGroup>
-		<MakeDir Directories="$(LibsDir)" />
-		<Copy SourceFiles="$(TargetDir)LinkRegistrySync.dll" DestinationFolder="$(RevitAddinsDir)" SkipUnchangedFiles="true" />
-		<ItemGroup>
-			<DepDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)LinkRegistrySync.dll;$(TargetDir)RevitAPI*.dll" />
-		</ItemGroup>
-		<Copy SourceFiles="@(DepDlls)" DestinationFolder="$(LibsDir)" SkipUnchangedFiles="true" />
-		<Copy SourceFiles="$(ProjectDir)LinkRegistrySync.addin" DestinationFolder="$(RevitAddinsDir)" SkipUnchangedFiles="true" />
-	</Target>
+	<ItemGroup>
+		<PackageReference Include="ClosedXML" Version="0.104.2" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- Автоматическое встраивание всех иконок и шаблона Excel -->
+		<EmbeddedResource Include="Resources\*.png" />
+		<EmbeddedResource Include="Resources\*.xlsx" />
+	</ItemGroup>
 
 </Project>

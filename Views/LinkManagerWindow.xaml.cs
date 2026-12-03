@@ -34,6 +34,9 @@ namespace LinkRegistrySync.Views
                     i.Source.Positioning ?? string.Empty))
                 .ToList();
 
+        public string? CoordDonorFileName =>
+            _registryItems.FirstOrDefault(i => i.IsSelected && i.IsCoordDonor)?.LinkName;
+
         public HashSet<string> LinksToDelete =>
             new HashSet<string>(
                 _existingItems
@@ -107,7 +110,6 @@ namespace LinkRegistrySync.Views
             {
                 List<LinkEntry> entries = RegistryReader.Read(filePath);
 
-                // Общий список рабочих наборов: из проекта + из реестра
                 var allWorksets = new List<string>(_projectWorksets);
                 foreach (var ws in entries.Select(e => e.WorksetName).Where(w => !string.IsNullOrWhiteSpace(w)))
                 {
@@ -173,6 +175,12 @@ namespace LinkRegistrySync.Views
                 item.IsSelected = false;
         }
 
+        private void ClearDonor_Click(object sender, RoutedEventArgs e)
+        {
+            foreach (var item in _registryItems)
+                item.IsCoordDonor = false;
+        }
+
         private void KeepAllExtra_Click(object sender, RoutedEventArgs e)
         {
             foreach (var item in _existingItems.Where(i => !i.IsInRegistry))
@@ -209,6 +217,7 @@ namespace LinkRegistrySync.Views
     public class RegistryLinkItem : INotifyPropertyChanged
     {
         private bool _isSelected = true;
+        private bool _isCoordDonor;
         private string _worksetName;
 
         public LinkEntry Source { get; }
@@ -223,7 +232,24 @@ namespace LinkRegistrySync.Views
                 if (_isSelected != value)
                 {
                     _isSelected = value;
+                    if (!value && _isCoordDonor)
+                        IsCoordDonor = false;
                     OnPropertyChanged(nameof(IsSelected));
+                }
+            }
+        }
+
+        public bool IsCoordDonor
+        {
+            get => _isCoordDonor;
+            set
+            {
+                if (_isCoordDonor != value)
+                {
+                    _isCoordDonor = value;
+                    if (value && !IsSelected)
+                        IsSelected = true;
+                    OnPropertyChanged(nameof(IsCoordDonor));
                 }
             }
         }
@@ -313,7 +339,7 @@ namespace LinkRegistrySync.Views
         {
             LinkName = linkName;
             IsInRegistry = isInRegistry;
-            _isMarkedForDeletion = false; // По умолчанию лишние связи не удаляются
+            _isMarkedForDeletion = false;
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;

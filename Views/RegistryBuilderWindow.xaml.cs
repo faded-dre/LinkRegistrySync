@@ -10,6 +10,7 @@ using ClosedXML.Excel;
 using LinkRegistrySync.Models;
 using LinkRegistrySync.Services;
 using Microsoft.Win32;
+using System.Linq;
 
 namespace LinkRegistrySync.Views
 {
