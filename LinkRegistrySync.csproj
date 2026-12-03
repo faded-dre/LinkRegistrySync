@@ -10,6 +10,14 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+	  <None Remove="Resources\Revit_Link_Registry_Template.xlsx" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <EmbeddedResource Include="Resources\Revit_Link_Registry_Template.xlsx" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<PackageReference Include="ClosedXML" Version="0.104.2" />
 	</ItemGroup>
 
@@ -27,13 +35,14 @@
 	<Target Name="PostBuild" AfterTargets="PostBuildEvent">
 		<PropertyGroup>
 			<RevitAddinsDir>$(AppData)\Autodesk\Revit\Addins\2025</RevitAddinsDir>
-			<PluginDir>$(RevitAddinsDir)\LinkRegistrySync</PluginDir>
+			<LibsDir>$(RevitAddinsDir)\Libs</LibsDir>
 		</PropertyGroup>
-		<MakeDir Directories="$(PluginDir)" />
+		<MakeDir Directories="$(LibsDir)" />
+		<Copy SourceFiles="$(TargetDir)LinkRegistrySync.dll" DestinationFolder="$(RevitAddinsDir)" SkipUnchangedFiles="true" />
 		<ItemGroup>
-			<BuildOutputs Include="$(TargetDir)**\*.*" Exclude="$(TargetDir)*.pdb" />
+			<DepDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)LinkRegistrySync.dll;$(TargetDir)RevitAPI*.dll" />
 		</ItemGroup>
-		<Copy SourceFiles="@(BuildOutputs)" DestinationFolder="$(PluginDir)\%(RecursiveDir)" SkipUnchangedFiles="true" />
+		<Copy SourceFiles="@(DepDlls)" DestinationFolder="$(LibsDir)" SkipUnchangedFiles="true" />
 		<Copy SourceFiles="$(ProjectDir)LinkRegistrySync.addin" DestinationFolder="$(RevitAddinsDir)" SkipUnchangedFiles="true" />
 	</Target>
 

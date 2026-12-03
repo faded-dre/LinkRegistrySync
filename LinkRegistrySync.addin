@@ -2,7 +2,7 @@
 <RevitAddIns>
 	<AddIn Type="Application">
 		<Name>LinkRegistrySync</Name>
-		<Assembly>LinkRegistrySync\LinkRegistrySync.dll</Assembly>
+		<Assembly>LinkRegistrySync.dll</Assembly>
 		<FullClassName>LinkRegistrySync.App</FullClassName>
 		<ClientId>A3F9C214-8B1E-4D7A-9E62-4C1F8A2B5E10</ClientId>
 		<VendorId>BIM_DEPT</VendorId>

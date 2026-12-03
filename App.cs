@@ -1,4 +1,7 @@
-﻿using System.Reflection;
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
 using Autodesk.Revit.UI;
 
 namespace LinkRegistrySync
@@ -7,6 +10,17 @@ namespace LinkRegistrySync
     {
         public Result OnStartup(UIControlledApplication application)
         {
+            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
+            {
+                string assemblyName = new AssemblyName(args.Name).Name + ".dll";
+                string libsFolder = Path.Combine(
+                    Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!,
+                    "Libs");
+                string candidatePath = Path.Combine(libsFolder, assemblyName);
+
+                return File.Exists(candidatePath) ? Assembly.LoadFrom(candidatePath) : null;
+            };
+
             const string tabName = "BIM Tools";
             const string panelName = "Связи";
 
@@ -22,7 +36,6 @@ namespace LinkRegistrySync
 
             string assemblyPath = Assembly.GetExecutingAssembly().Location;
 
-            // Кнопка 1: Синхронизация по реестру
             var syncBtnData = new PushButtonData(
                 name: "SyncLinksBtn",
                 text: "Синхронизация\nсвязей",
@@ -33,7 +46,6 @@ namespace LinkRegistrySync
             };
             panel.AddItem(syncBtnData);
 
-            // Кнопка 2 (SplitButton): Обновление связей
             var splitBtnData = new SplitButtonData("ReloadLinksSplit", "Обновить\nсвязи");
             SplitButton splitBtn = (SplitButton)panel.AddItem(splitBtnData);
 
@@ -57,7 +69,17 @@ namespace LinkRegistrySync
 
             splitBtn.AddPushButton(reloadLoadedData);
             splitBtn.AddPushButton(reloadAllData);
-            splitBtn.IsSynchronizedWithCurrentItem = false; // Чтобы верхней всегда оставалась "Обновить загруженные"
+            splitBtn.IsSynchronizedWithCurrentItem = false;
+
+            var exportBtnData = new PushButtonData(
+                name: "ExportLinksBtn",
+                text: "Выгрузить\nреестр",
+                assemblyName: assemblyPath,
+                className: "LinkRegistrySync.Commands.ExportLinksCommand")
+            {
+                ToolTip = "Экспортирует текущие связи модели в шаблонный .xlsx и при необходимости формирует .bat для Navisworks."
+            };
+            panel.AddItem(exportBtnData);
 
             return Result.Succeeded;
         }
